@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,14 +16,25 @@ import (
 	"github.com/baldaworks/acprun/internal/registry"
 )
 
+// ErrBinaryNotCached indicates a required download in cache-only mode.
+var ErrBinaryNotCached = errors.New("binary not cached")
+
 func (r *Resolver) resolveBinary(ctx context.Context, agent *registry.Agent, targetPlatform string, noDownload bool) (*ResolvedCommand, error) {
 	target, err := agent.GetBinaryTarget(targetPlatform)
 	if err != nil {
 		return nil, err
 	}
 
-	agentDir := r.cacheManager.AgentDir(agent.ID, agent.Version)
+	for _, part := range []string{agent.ID, agent.Version, targetPlatform} {
+		if !filepath.IsLocal(part) || part == "." || strings.ContainsAny(part, `/\`) {
+			return nil, fmt.Errorf("invalid binary cache key %q", part)
+		}
+	}
+	agentDir := filepath.Join(r.cacheManager.AgentDir(agent.ID, agent.Version), targetPlatform)
 	cleanCmd := normalizeCmdPath(target.Cmd)
+	if !filepath.IsLocal(cleanCmd) {
+		return nil, fmt.Errorf("invalid binary path %q", target.Cmd)
+	}
 	execPath := filepath.Join(agentDir, cleanCmd)
 
 	// Check if already extracted and executable exists
@@ -42,17 +54,17 @@ func (r *Resolver) resolveBinary(ctx context.Context, agent *registry.Agent, tar
 	}
 
 	if noDownload {
-		return nil, fmt.Errorf("binary for agent %q (%s) is not cached locally and --no-download was requested", agent.ID, agent.Version)
+		return nil, fmt.Errorf("%w for agent %q (%s) with --no-download", ErrBinaryNotCached, agent.ID, agent.Version)
 	}
 
 	// Download archive
-	downloadsDir := r.cacheManager.DownloadsDir()
+	downloadsDir := filepath.Join(r.cacheManager.DownloadsDir(), fmt.Sprintf("%x", sha256.Sum256([]byte(target.Archive))))
 	if err := r.cacheManager.EnsureDir(downloadsDir); err != nil {
 		return nil, fmt.Errorf("failed to create downloads directory: %w", err)
 	}
 
 	archiveFilename := filepath.Base(target.Archive)
-	if archiveFilename == "" || archiveFilename == "." {
+	if !filepath.IsLocal(archiveFilename) || archiveFilename == "." {
 		archiveFilename = fmt.Sprintf("%s-%s-%s.archive", agent.ID, agent.Version, targetPlatform)
 	}
 	archivePath := filepath.Join(downloadsDir, archiveFilename)
@@ -171,4 +183,3 @@ func verifyFileSHA256(filePath, expectedSHA256 string) bool {
 	actual := hex.EncodeToString(hasher.Sum(nil))
 	return strings.EqualFold(actual, expectedSHA256)
 }
-

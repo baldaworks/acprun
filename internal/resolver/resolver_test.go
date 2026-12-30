@@ -140,9 +140,8 @@ func TestResolveBinary(t *testing.T) {
 	}
 	defer os.RemoveAll(tempDir)
 
-	cm := registry.NewCacheManager(tempDir)
+	cm := registry.NewClient(registry.ClientOptions{RegistryURL: server.URL, CacheDir: tempDir}).CacheManager()
 	res := NewResolver(cm, nil)
-
 	agent := &registry.Agent{
 		ID:      "amp-acp",
 		Version: "0.9.0",
@@ -169,7 +168,7 @@ func TestResolveBinary(t *testing.T) {
 	if cmd.Format != "binary" {
 		t.Errorf("expected format binary, got %s", cmd.Format)
 	}
-	expectedExec := filepath.Join(tempDir, "amp-acp", "0.9.0", "amp-acp")
+	expectedExec := filepath.Join(cm.RootDir(), "amp-acp", "0.9.0", "linux-x86_64", "amp-acp")
 	if cmd.Executable != expectedExec {
 		t.Errorf("expected executable %s, got %s", expectedExec, cmd.Executable)
 	}
@@ -194,6 +193,15 @@ func TestResolveBinary(t *testing.T) {
 	}
 	if cmdCached.Executable != expectedExec {
 		t.Errorf("expected %s, got %s", expectedExec, cmdCached.Executable)
+	}
+
+	other := registry.NewClient(registry.ClientOptions{RegistryURL: server.URL + "/other", CacheDir: tempDir}).CacheManager()
+	if _, err := NewResolver(other, nil).Resolve(context.Background(), agent, ResolveOptions{Platform: "linux-x86_64", NoDownload: true}); err == nil {
+		t.Fatal("reused a binary from another registry")
+	}
+	agent.Distribution.Binary["linux-aarch64"] = agent.Distribution.Binary["linux-x86_64"]
+	if _, err := res.Resolve(context.Background(), agent, ResolveOptions{Platform: "linux-aarch64", NoDownload: true}); err == nil {
+		t.Fatal("reused a binary from another platform")
 	}
 
 	// Test SHA256 mismatch rejection

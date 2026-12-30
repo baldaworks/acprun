@@ -24,46 +24,50 @@ func newResolveCmd() *cobra.Command {
 			agentID := args[0]
 			extraArgs := args[1:]
 
-			client := getRegistryClient()
-			res := getResolver(client)
-
-			agent, err := client.GetAgent(cmd.Context(), agentID)
+			client, id, err := selectRegistry(agentID)
 			if err != nil {
 				return err
+			}
+			res := getResolver(client)
+
+			agent, err := client.GetAgent(cmd.Context(), id)
+			if err != nil {
+				return offlineHint(err, agentID, platformOverride)
 			}
 
 			resolved, err := res.Resolve(cmd.Context(), agent, resolver.ResolveOptions{
 				Platform:   platformOverride,
 				Format:     formatOverride,
-				NoDownload: noDownload,
+				NoDownload: noDownload || globals.offline,
 				ExtraArgs:  extraArgs,
 			})
 			if err != nil {
-				return fmt.Errorf("failed to resolve agent %q: %w", agentID, err)
+				return fmt.Errorf("failed to resolve agent %q: %w", agentID, offlineHint(err, agentID, platformOverride))
 			}
 
+			resolved.AgentID = agentID
 			if asJSON {
 				data, err := json.MarshalIndent(resolved, "", "  ")
 				if err != nil {
 					return err
 				}
-				fmt.Println(string(data))
+				cmd.Println(string(data))
 				return nil
 			}
 
-			fmt.Printf("Agent:       %s (version %s)\n", resolved.AgentID, resolved.Version)
-			fmt.Printf("Format:      %s\n", resolved.Format)
-			fmt.Printf("Executable:  %s\n", resolved.Executable)
+			cmd.Printf("Agent:       %s (version %s)\n", resolved.AgentID, resolved.Version)
+			cmd.Printf("Format:      %s\n", resolved.Format)
+			cmd.Printf("Executable:  %s\n", resolved.Executable)
 			if len(resolved.Args) > 0 {
-				fmt.Printf("Args:        %s\n", strings.Join(resolved.Args, " "))
+				cmd.Printf("Args:        %s\n", strings.Join(resolved.Args, " "))
 			}
 			if resolved.WorkingDir != "" {
-				fmt.Printf("WorkingDir:  %s\n", resolved.WorkingDir)
+				cmd.Printf("WorkingDir:  %s\n", resolved.WorkingDir)
 			}
 			if len(resolved.Env) > 0 {
-				fmt.Println("Environment:")
+				cmd.Println("Environment:")
 				for k, v := range resolved.Env {
-					fmt.Printf("  %s=%s\n", k, v)
+					cmd.Printf("  %s=%s\n", k, v)
 				}
 			}
 

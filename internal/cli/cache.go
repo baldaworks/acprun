@@ -24,9 +24,13 @@ func newCachePathCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "path",
 		Short: "Print the absolute path to the local ACP cache directory",
-		Run: func(cmd *cobra.Command, args []string) {
-			client := getRegistryClient()
-			fmt.Println(client.CacheManager().RootDir())
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cm, err := selectedCache()
+			if err != nil {
+				return err
+			}
+			cmd.Println(cm.RootDir())
+			return nil
 		},
 	}
 }
@@ -40,8 +44,14 @@ func newCacheCleanCmd() *cobra.Command {
 		Use:   "clean",
 		Short: "Purge cached manifests and downloaded files",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client := getRegistryClient()
-			cm := client.CacheManager()
+			cm, err := selectedCache()
+			if err != nil {
+				return err
+			}
+			clean := cm.Clean
+			if globals.registryURL == "" {
+				clean = cm.CleanSources
+			}
 
 			if !all && !manifestsOnly && !downloadsOnly {
 				// Default to cleaning manifests and downloads, keeping extracted binaries unless --all is specified
@@ -49,7 +59,7 @@ func newCacheCleanCmd() *cobra.Command {
 				manifestsOnly = true
 			}
 
-			err := cm.Clean(registry.CleanOptions{
+			err = clean(registry.CleanOptions{
 				All:           all,
 				ManifestsOnly: manifestsOnly,
 				DownloadsOnly: downloadsOnly,
@@ -58,7 +68,7 @@ func newCacheCleanCmd() *cobra.Command {
 				return fmt.Errorf("failed to clean cache: %w", err)
 			}
 
-			fmt.Println("Cache cleaned successfully.")
+			cmd.Println("Cache cleaned successfully.")
 			return nil
 		},
 	}
@@ -68,4 +78,15 @@ func newCacheCleanCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&downloadsOnly, "downloads-only", false, "Purge only downloaded raw archives")
 
 	return cmd
+}
+
+func selectedCache() (*registry.CacheManager, error) {
+	if globals.registryURL == "" {
+		return registry.NewCacheManager(globals.cacheDir), nil
+	}
+	client, _, err := selectRegistry("")
+	if err != nil {
+		return nil, err
+	}
+	return client.CacheManager(), nil
 }

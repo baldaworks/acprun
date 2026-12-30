@@ -3,6 +3,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -39,7 +40,9 @@ Supports one-shot execution:
 
 As well as explicit runner and management subcommands:
   acprun run / serve / exec / start <agent-id> [args...]
-  acprun list
+  acprun registry [list|add|default|remove]
+  acprun list [--all]
+  acprun run <registry>/<agent-id>
   acprun info <agent-id>
   acprun resolve <agent-id>
   acprun cache [path|clean]
@@ -69,7 +72,8 @@ As well as explicit runner and management subcommands:
 		},
 	}
 
-	rootCmd.PersistentFlags().StringVarP(&globals.registryURL, "registry", "r", "", "ACP Registry URL (default: official CDN, env: ACP_REGISTRY_URL)")
+	rootCmd.SetOut(os.Stdout)
+	rootCmd.PersistentFlags().StringVarP(&globals.registryURL, "registry", "r", "", "Registry name or URL (env: ACP_REGISTRY_URL)")
 	rootCmd.PersistentFlags().StringVar(&globals.cacheDir, "cache-dir", "", "Cache directory path (default: $USER_CACHE_DIR/acprun, env: ACP_CACHE_DIR)")
 	rootCmd.PersistentFlags().BoolVar(&globals.offline, "offline", false, "Offline mode: use cached manifests and binaries only")
 	rootCmd.PersistentFlags().BoolVarP(&globals.verbose, "verbose", "v", false, "Enable verbose output")
@@ -80,7 +84,7 @@ As well as explicit runner and management subcommands:
 	rootCmd.AddCommand(newInfoCmd())
 	rootCmd.AddCommand(newResolveCmd())
 	rootCmd.AddCommand(newRunCmd())
-	rootCmd.AddCommand(newCacheCmd())
+	rootCmd.AddCommand(newCacheCmd(), newRegistryCmd())
 	rootCmd.AddCommand(newVersionCmd())
 
 	return rootCmd
@@ -114,7 +118,7 @@ func NormalizeArgs(cmd *cobra.Command, args []string) []string {
 
 		// Handle POSIX end of options delimiter
 		if arg == "--" {
-			if i+1 < len(args) && !isSubcommand(cmd, args[i+1]) {
+			if i+1 < len(args) && (args[i+1] == "registry" || !isSubcommand(cmd, args[i+1])) {
 				newArgs := make([]string, 0, len(args)+1)
 				newArgs = append(newArgs, "run")
 				newArgs = append(newArgs, args...)
@@ -143,7 +147,15 @@ func NormalizeArgs(cmd *cobra.Command, args []string) []string {
 		}
 
 		// First non-flag argument encountered
-		if isSubcommand(cmd, arg) {
+		if arg == "registry" {
+			// Preserve the legacy agent ID unless a management verb follows.
+			if i+1 < len(args) {
+				switch args[i+1] {
+				case "add", "list", "ls", "default", "remove", "rm", "-h", "--help":
+					return args
+				}
+			}
+		} else if isSubcommand(cmd, arg) {
 			// Recognized subcommand; leave args as is
 			return args
 		}
@@ -206,35 +218,30 @@ func isFlagWithValue(cmd *cobra.Command, flagName string) bool {
 	return false
 }
 
-func getRegistryClient() *registry.Client {
-	return registry.NewClient(registry.ClientOptions{
-		RegistryURL: globals.registryURL,
-		CacheDir:    globals.cacheDir,
-		Offline:     globals.offline,
-	})
-}
-
 func getResolver(client *registry.Client) *resolver.Resolver {
 	return resolver.NewResolver(client.CacheManager(), &http.Client{Timeout: globals.downloadTimeout})
 }
 
 func runAgent(ctx context.Context, agentID string, extraArgs []string, extraEnv map[string]string, platformOverride string, noDownload bool) error {
-	client := getRegistryClient()
-	res := getResolver(client)
-
-	agent, err := client.GetAgent(ctx, agentID)
+	client, id, err := selectRegistry(agentID)
 	if err != nil {
 		return err
+	}
+	res := getResolver(client)
+
+	agent, err := client.GetAgent(ctx, id)
+	if err != nil {
+		return offlineHint(err, agentID, platformOverride)
 	}
 
 	resolved, err := res.Resolve(ctx, agent, resolver.ResolveOptions{
 		Platform:   platformOverride,
 		ExtraArgs:  extraArgs,
 		ExtraEnv:   extraEnv,
-		NoDownload: noDownload,
+		NoDownload: noDownload || globals.offline,
 	})
 	if err != nil {
-		return fmt.Errorf("failed to resolve agent %q: %w", agentID, err)
+		return fmt.Errorf("failed to resolve agent %q: %w", agentID, offlineHint(err, agentID, platformOverride))
 	}
 
 	r := runner.NewRunner()
@@ -247,4 +254,37 @@ func runAgent(ctx context.Context, agentID string, extraArgs []string, extraEnv 
 		os.Exit(exitCode)
 	}
 	return nil
+}
+
+// offlineHint never imports a legacy manifest whose source cannot be established.
+func offlineHint(err error, ref, platform string) error {
+	cacheMiss := errors.Is(err, os.ErrNotExist) || errors.Is(err, resolver.ErrBinaryNotCached)
+	if !globals.offline || !cacheMiss {
+		return err
+	}
+	if _, statErr := os.Stat(registry.NewCacheManager(globals.cacheDir).ManifestPath()); statErr != nil {
+		return err
+	}
+	quote := func(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'" }
+	command := "acprun resolve"
+	if ref == "" {
+		command = "acprun list"
+	}
+	if globals.registryURL != "" {
+		if strings.ContainsAny(globals.registryURL, "@?") {
+			command += " -r \"$ACP_REGISTRY_URL\""
+		} else {
+			command += " -r " + quote(globals.registryURL)
+		}
+	}
+	if globals.cacheDir != "" {
+		command += " --cache-dir " + quote(globals.cacheDir)
+	}
+	if platform != "" {
+		command += " --platform " + quote(platform)
+	}
+	if ref != "" {
+		command += " -- " + quote(ref)
+	}
+	return fmt.Errorf("%w (legacy cache has unknown origin, refresh online with %s)", err, command)
 }
