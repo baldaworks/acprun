@@ -32,7 +32,11 @@ profiles:
             - os: windows
               arch: arm64
         build:
-            ldflags: -s -w
+            ldflags: >-
+                -s -w
+                -X github.com/baldaworks/acprun/internal/cli.Version=${OMNIDIST_VERSION}
+                -X github.com/baldaworks/acprun/internal/cli.Commit=${OMNIDIST_GIT_COMMIT}
+                -X github.com/baldaworks/acprun/internal/cli.Date=${OMNIDIST_BUILD_DATE}
             tags: []
             cgo: false
         distributions:
