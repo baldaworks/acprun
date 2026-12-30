@@ -27,6 +27,15 @@ jobs:
         run: npm install -g '@omnidist/omnidist@0.2.1'
       - name: Build artifacts
         run: omnidist --profile 'default' build
+      - name: Verify embedded release metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual=$(.omnidist/default/dist/linux/amd64/acprun version)
+          echo "$actual"
+          expected="acprun ${GITHUB_REF_NAME#v} (commit: ${GITHUB_SHA:0:12}, built: "
+          [[ "$actual" == "$expected"* ]]
+          [[ "$actual" =~ built:\ [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z, ]]
       - name: Stage artifacts
         run: omnidist --profile 'default' stage --only 'npm'
       - name: Verify artifacts
