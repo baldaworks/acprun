@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -63,9 +64,11 @@ func NewClient(opts ClientOptions) *Client {
 		}
 	}
 
+	cache := NewCacheManager(opts.CacheDir)
+	cache.rootDir = filepath.Join(cache.rootDir, "registries", fmt.Sprintf("%x", sha256.Sum256([]byte(url))))
 	return &Client{
 		registryURL:  url,
-		cacheManager: NewCacheManager(opts.CacheDir),
+		cacheManager: cache,
 		cacheTTL:     ttl,
 		offline:      opts.Offline,
 		httpClient:   httpClient,

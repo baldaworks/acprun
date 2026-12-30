@@ -68,6 +68,61 @@ acprun amp-acp --verbose
 
 ---
 
+## Named ACP registries
+
+The built-in `acp` source points to the official ACP Registry. Add a trusted
+ACP v1 manifest by URL to use another catalog. In this example, set
+`BALDA_REGISTRY_URL` to the manifest you operate. Registration only stores the
+address. It does not download packages or run agents.
+
+```bash
+acprun registry add baldaworks "$BALDA_REGISTRY_URL"
+acprun registry list --json
+acprun list --all --format json
+acprun list -r baldaworks
+acprun info acp/codex-acp --json
+acprun resolve baldaworks/codex-acp --json
+acprun run baldaworks/codex-acp
+acprun registry default baldaworks
+acprun registry default acp
+acprun registry remove baldaworks
+```
+
+Use `name/agent-id` in automation. A qualified reference selects exactly one
+source and rejects a conflicting `--registry`. Bare IDs use `--registry`
+(name or URL), then `ACP_REGISTRY_URL`, then the saved default (initially
+`acp`). Missing agents never fall through to another catalog. Only
+`list --all` aggregates registered catalogs. It returns qualified IDs and
+fails if any source is unavailable without a usable cache.
+
+Registry settings live in `acprun/registries.json` under the OS user config
+directory. Set `ACPRUN_CONFIG` to override the file path. Use lowercase names
+starting with a letter, followed by letters, digits or hyphens. The built-in
+source is reserved. Switch defaults before removing the active source.
+Use trusted HTTPS URLs without secrets. Registry entries can direct code
+execution, and URLs appear in command output and logs.
+
+The bare command `acprun registry` still runs an agent named `registry`.
+Management verbs and help flags take precedence. Use
+`acprun run registry -- add` to pass an ambiguous argument to the agent.
+
+### Upgrading from a shared cache
+
+The old manifest contains no source URL. The first online lookup creates
+a separate cache per URL, leaving the old files untouched for rollback.
+Before going offline, warm each required binary on its target host with
+`acprun resolve acp/antigravity-acp` or the corresponding qualified ID.
+For a custom URL, repeat the original `-r` and `--cache-dir` flags.
+Verify with the same command and `--offline`. A manifest-only lookup with
+`list` does not fetch binaries. External launchers such as npx and uvx
+control their own network access.
+
+Without `-r`, `cache path` reports the shared root and `cache clean --all`
+deletes all sources including legacy rollback data. With explicit `-r`,
+both commands target only that URL. Removing a registration leaves cached
+data intact. To roll back, use the previous executable and original URL
+with the preserved cache.
+
 ## Agent discovery and inspection
 
 ### `acprun list`
@@ -133,7 +188,7 @@ acprun cache clean --manifests-only
 
 ### Global Flags
 ```text
-  -r, --registry string    ACP Registry URL (default: official CDN, env: ACP_REGISTRY_URL)
+  -r, --registry string    Registry name or URL (env: ACP_REGISTRY_URL)
       --cache-dir string   Custom cache directory (default: $USER_CACHE_DIR/acprun, env: ACP_CACHE_DIR)
       --download-timeout duration
                            Binary archive download timeout (default 5m0s)
@@ -147,6 +202,7 @@ acprun cache clean --manifests-only
 | --- | --- | --- |
 | `acprun <agent-id> [args...]` | One-shot agent resolution and execution | — |
 | `acprun run <agent-id>` | Explicit agent process runner | `serve`, `exec`, `start` |
+| `acprun registry` | Manage sources with add, list, default and remove | — |
 | `acprun list` | List available registry agents | `ls` |
 | `acprun info <agent-id>` | Display detailed agent metadata and distributions | `show` |
 | `acprun resolve <agent-id>` | Dry-run resolution to command vector | — |

@@ -94,3 +94,26 @@ func (c *CacheManager) Clean(opts CleanOptions) error {
 
 	return nil
 }
+
+// CleanSources applies root-level cleanup to both legacy and scoped caches.
+func (c *CacheManager) CleanSources(opts CleanOptions) error {
+	if err := c.Clean(opts); err != nil || opts.All {
+		return err
+	}
+	dir := filepath.Join(c.rootDir, "registries")
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			if err := NewCacheManager(filepath.Join(dir, entry.Name())).Clean(opts); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

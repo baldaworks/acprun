@@ -72,7 +72,10 @@ func TestClientOfflineFallback(t *testing.T) {
 	defer os.RemoveAll(tempDir)
 
 	// Pre-populate cache
-	client := clientWithCache(tempDir)
+	client := NewClient(ClientOptions{CacheDir: tempDir, RegistryURL: "http://unreachable.invalid/registry.json"})
+	if err := client.CacheManager().EnsureDir(client.CacheManager().RootDir()); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(client.CacheManager().ManifestPath(), []byte(sampleJSON), 0644); err != nil {
 		t.Fatalf("failed to write test cache: %v", err)
 	}
@@ -149,8 +152,4 @@ func TestClientGetAgentAndList(t *testing.T) {
 	if len(agents) != 3 {
 		t.Errorf("expected 3 agents, got %d", len(agents))
 	}
-}
-
-func clientWithCache(dir string) *Client {
-	return NewClient(ClientOptions{CacheDir: dir})
 }
